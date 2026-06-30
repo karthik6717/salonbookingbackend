@@ -5,7 +5,7 @@ function required(name: string): string {
   if (!v) throw new Error(`Missing env var: ${name}`);
   return v;
 }
-
+//comment added
 function requiredAny(...names: string[]): string {
   for (const name of names) {
     const v = process.env[name];
