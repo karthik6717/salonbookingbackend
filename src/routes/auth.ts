@@ -1,75 +1,73 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { supabase, supabaseAnon } from '../db/supabase';
-import { sendOtp, verifyOtp } from '../services/fast2sms.service';
 import { asyncHandler } from '../utils/asyncHandler';
 import { validate } from '../middleware/validate';
 import { serverError } from '../utils/errors';
 
 const router = Router();
 
-const phoneSchema = z
-  .string()
-  .regex(/^\+91[6-9]\d{9}$/, 'Phone must be Indian E.164 format: +91XXXXXXXXXX');
+const emailSchema = z.string().email('Please enter a valid email address');
 
-const sendOtpBody = z.object({ phone: phoneSchema });
+const sendOtpBody = z.object({ email: emailSchema });
 const verifyOtpBody = z.object({
-  phone: phoneSchema,
+  email: emailSchema,
   otp: z.string().regex(/^\d{6}$/),
   name: z.string().min(1).max(120).optional(),
 });
 
-function phoneToSyntheticEmail(phone: string) {
-  return `${phone.replace(/^\+/, '').toLowerCase()}@phone.salonxz.local`;
+function normalizeEmail(email: string) {
+  return email.trim().toLowerCase();
 }
 
 async function ensureProfileForAuthUser(params: {
   authUserId: string;
-  phone: string;
+  email: string;
   name?: string;
 }) {
-  const { authUserId, phone, name } = params;
-  const { data: profileByPhone, error: profileSelectError } = await supabase
+  const { authUserId, email, name } = params;
+  const identifier = normalizeEmail(email);
+  const { data: profileByIdentifier, error: profileSelectError } = await supabase
     .from('profiles')
     .select('*')
-    .eq('phone', phone)
+    .eq('phone', identifier)
     .maybeSingle();
   if (profileSelectError) throw profileSelectError;
 
-  if (!profileByPhone) {
+  if (!profileByIdentifier) {
     const { data, error } = await supabase
       .from('profiles')
-      .insert({ id: authUserId, phone, name: name ?? null })
+      .insert({ id: authUserId, phone: identifier, name: name ?? null })
       .select('*')
       .single();
     if (error) throw error;
     return data;
   }
 
-  if (profileByPhone.id !== authUserId) {
+  if (profileByIdentifier.id !== authUserId) {
     const { error: bookingUpdateError } = await supabase
       .from('bookings')
       .update({ user_id: authUserId })
-      .eq('user_id', profileByPhone.id);
+      .eq('user_id', profileByIdentifier.id);
     if (bookingUpdateError) throw bookingUpdateError;
 
     const { error: ratingUpdateError } = await supabase
       .from('ratings')
       .update({ user_id: authUserId })
-      .eq('user_id', profileByPhone.id);
+      .eq('user_id', profileByIdentifier.id);
     if (ratingUpdateError) throw ratingUpdateError;
 
     const { data, error } = await supabase
       .from('profiles')
-      .update({ id: authUserId, name: name ?? profileByPhone.name, updated_at: new Date().toISOString() })
-      .eq('id', profileByPhone.id)
+      .update({ id: authUserId, name: name ?? profileByIdentifier.name, updated_at: new Date().toISOString() })
+      .eq('id', profileByIdentifier.id)
       .select('*')
       .single();
     if (error) throw error;
     return data;
   }
 
-  if (name && name !== profileByPhone.name) {
+  if (name && name !== profileByIdentifier.name) {
     const { data, error } = await supabase
       .from('profiles')
       .update({ name, updated_at: new Date().toISOString() })
@@ -80,30 +78,15 @@ async function ensureProfileForAuthUser(params: {
     return data;
   }
 
-  return profileByPhone;
+  return profileByIdentifier;
 }
 
-async function createSupabaseSession(phone: string, name?: string) {
-  const email = phoneToSyntheticEmail(phone);
-  const { data: linkData, error: linkError } = await supabase.auth.admin.generateLink({
-    type: 'magiclink',
-    email,
-    options: {
-      data: {
-        phone,
-        name: name ?? null,
-        auth_provider: 'fast2sms',
-      },
-    },
-  });
-  if (linkError || !linkData.properties?.email_otp || !linkData.user) {
-    throw linkError ?? serverError('Could not generate Supabase auth link');
-  }
-
+async function createSupabaseSession(email: string, otp: string, name?: string) {
+  const normalizedEmail = normalizeEmail(email);
   const { data: authData, error: verifyError } = await supabaseAnon.auth.verifyOtp({
-    email,
-    token: linkData.properties.email_otp,
-    type: 'magiclink',
+    email: normalizedEmail,
+    token: otp,
+    type: 'email',
   });
   if (verifyError || !authData.session || !authData.user) {
     throw verifyError ?? serverError('Could not create Supabase session');
@@ -111,7 +94,7 @@ async function createSupabaseSession(phone: string, name?: string) {
 
   const profile = await ensureProfileForAuthUser({
     authUserId: authData.user.id,
-    phone,
+    email: normalizedEmail,
     name,
   });
 
@@ -123,11 +106,21 @@ router.post(
   '/send-otp',
   validate(sendOtpBody),
   asyncHandler(async (req, res) => {
-    const { phone } = req.body as z.infer<typeof sendOtpBody>;
-    const result = await sendOtp(phone);
+    const { email } = req.body as z.infer<typeof sendOtpBody>;
+    const normalizedEmail = normalizeEmail(email);
+
+    const { error } = await supabaseAnon.auth.signInWithOtp({
+      email: normalizedEmail,
+      options: {
+        shouldCreateUser: true,
+      },
+    });
+
+    if (error) throw error;
+
     return res.json({
       message: 'OTP sent',
-      ...result,
+      email: normalizedEmail,
     });
   })
 );
@@ -137,9 +130,8 @@ router.post(
   '/verify-otp',
   validate(verifyOtpBody),
   asyncHandler(async (req, res) => {
-    const { phone, otp, name } = req.body as z.infer<typeof verifyOtpBody>;
-    await verifyOtp(phone, otp);
-    const { session, user, profile } = await createSupabaseSession(phone, name);
+    const { email, otp, name } = req.body as z.infer<typeof verifyOtpBody>;
+    const { session, user, profile } = await createSupabaseSession(email, otp, name);
 
     return res.json({
       session,
@@ -149,6 +141,7 @@ router.post(
         name: profile.name,
         role: profile.role,
       },
+      needsProfile: !profile.name,
     });
   })
 );

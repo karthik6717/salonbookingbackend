@@ -12,3 +12,5 @@ export const notFound = (msg = 'Not found') => new HttpError(404, 'NOT_FOUND', m
 export const conflict = (msg: string) => new HttpError(409, 'CONFLICT', msg);
 export const tooMany = (msg = 'Too many requests') => new HttpError(429, 'TOO_MANY_REQUESTS', msg);
 export const serverError = (msg = 'Internal error') => new HttpError(500, 'INTERNAL', msg);
+export const serviceUnavailable = (msg = 'Service unavailable') =>
+  new HttpError(503, 'SERVICE_UNAVAILABLE', msg);
