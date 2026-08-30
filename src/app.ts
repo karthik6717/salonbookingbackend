@@ -11,6 +11,7 @@ import bookingRoutes from './routes/bookings';
 import paymentRoutes, { webhookRouter } from './routes/payments';
 import ratingRoutes from './routes/ratings';
 import adminRoutes from './routes/admin';
+import cartRoutes from './routes/cart';
 import { errorHandler, notFoundHandler } from './middleware/validate';
 
 export function buildApp() {
@@ -46,6 +47,7 @@ export function buildApp() {
   app.use('/api/payments', paymentRoutes);
   app.use('/api/ratings', ratingRoutes);
   app.use('/api/admin', adminRoutes);
+  app.use('/api/cart', cartRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

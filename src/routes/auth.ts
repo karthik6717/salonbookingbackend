@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { supabase, supabaseAnon } from '../db/supabase';
+import { /* config removed */ } from '../config';
 import { asyncHandler } from '../utils/asyncHandler';
 import { validate } from '../middleware/validate';
 import { serverError } from '../utils/errors';
@@ -101,6 +102,8 @@ async function createSupabaseSession(email: string, otp: string, name?: string) 
   return { session: authData.session, user: authData.user, profile };
 }
 
+// dev token helpers live in src/utils/devToken
+
 // POST /api/auth/send-otp
 router.post(
   '/send-otp',
@@ -108,7 +111,6 @@ router.post(
   asyncHandler(async (req, res) => {
     const { email } = req.body as z.infer<typeof sendOtpBody>;
     const normalizedEmail = normalizeEmail(email);
-
     const { error } = await supabaseAnon.auth.signInWithOtp({
       email: normalizedEmail,
       options: {
@@ -118,10 +120,7 @@ router.post(
 
     if (error) throw error;
 
-    return res.json({
-      message: 'OTP sent',
-      email: normalizedEmail,
-    });
+    return res.json({ message: 'OTP sent', email: normalizedEmail });
   })
 );
 
@@ -131,6 +130,7 @@ router.post(
   validate(verifyOtpBody),
   asyncHandler(async (req, res) => {
     const { email, otp, name } = req.body as z.infer<typeof verifyOtpBody>;
+
     const { session, user, profile } = await createSupabaseSession(email, otp, name);
 
     return res.json({

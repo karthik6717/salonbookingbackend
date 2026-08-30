@@ -5,6 +5,7 @@ import { requireAuth, requireAdmin } from '../middleware/auth';
 import { validate } from '../middleware/validate';
 import { asyncHandler } from '../utils/asyncHandler';
 import { notFound } from '../utils/errors';
+import { createServiceImageUploadUrl, IMAGE_MIME_TYPES } from '../services/storage.service';
 
 const router = Router();
 router.use(requireAuth, requireAdmin);
@@ -18,6 +19,28 @@ const serviceBody = z.object({
   image_url: z.string().url().optional(),
   is_active: z.boolean().optional(),
 });
+
+// Mints a signed upload URL so the admin browser can upload a service image
+// straight to Supabase Storage. The service-role key stays on the server.
+router.post(
+  '/services/image-upload-url',
+  validate(
+    z.object({
+      filename: z.string().min(1).max(200),
+      content_type: z.enum(IMAGE_MIME_TYPES),
+      service_id: z.string().uuid().optional(),
+    })
+  ),
+  asyncHandler(async (req, res) => {
+    const { filename, content_type, service_id } = req.body as {
+      filename: string;
+      content_type: (typeof IMAGE_MIME_TYPES)[number];
+      service_id?: string;
+    };
+    const upload = await createServiceImageUploadUrl(service_id, filename, content_type);
+    return res.status(201).json(upload);
+  })
+);
 
 router.post(
   '/services',

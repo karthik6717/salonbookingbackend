@@ -26,6 +26,7 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   }
   try {
     const token = header.slice(7);
+    
     const {
       data: { user },
       error,
