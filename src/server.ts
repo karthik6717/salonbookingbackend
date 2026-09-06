@@ -1,7 +1,7 @@
 import { buildApp } from './app';
 import { config } from './config';
 import { startAllJobs } from './jobs';
-import { isEmailConfigured } from './services/email.service';
+import { isEmailConfigured, emailProviderSummary } from './services/email.service';
 
 const app = buildApp();
 
@@ -14,14 +14,13 @@ const server = app.listen(config.port, () => {
   // Host/user/port only — never the password.
   if (isEmailConfigured()) {
     // eslint-disable-next-line no-console
-    console.log(
-      `[email] SMTP ready: ${config.smtp.host}:${config.smtp.port} secure=${config.smtp.secure} as ${config.smtp.user}`
-    );
+    console.log(`[email] ready via ${emailProviderSummary()}`);
   } else {
     // eslint-disable-next-line no-console
     console.warn(
-      '[email] SMTP NOT configured — booking confirmation emails will be skipped. ' +
-        `host=${config.smtp.host ? 'set' : 'MISSING'} user=${config.smtp.user ? 'set' : 'MISSING'} password=${config.smtp.password ? 'set' : 'MISSING'}`
+      '[email] NOT configured — booking confirmation emails will be skipped. ' +
+        `RESEND_API_KEY=${config.resend.apiKey ? 'set' : 'MISSING'} EMAIL_FROM=${config.resend.from ? 'set' : 'MISSING'} ` +
+        `SMTP_HOST=${config.smtp.host ? 'set' : 'MISSING'} SMTP_USER=${config.smtp.user ? 'set' : 'MISSING'}`
     );
   }
 

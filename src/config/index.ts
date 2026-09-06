@@ -57,8 +57,19 @@ export const config = {
     route: optional('FAST2SMS_ROUTE', 'q'),
   },
 
-  // Transactional email (Gmail SMTP + App Password). Server-side only —
-  // these values must never reach the frontend bundle.
+  // Transactional email. Resend's HTTPS API is preferred because Railway
+  // blocks outbound SMTP (ports 25/465/587) on Free/Trial/Hobby plans; port
+  // 443 is never filtered. SMTP below stays as the local-dev fallback and for
+  // hosts that do allow it.
+  //
+  // `from` MUST be an address on a domain verified in Resend — the same sender
+  // already used for Supabase Auth OTP emails.
+  resend: {
+    apiKey: optional('RESEND_API_KEY', ''),
+    from: optional('EMAIL_FROM', ''),
+  },
+
+  // Server-side only — these values must never reach the frontend bundle.
   smtp: {
     host: optional('SMTP_HOST', ''),
     port: parseInt(optional('SMTP_PORT', '465'), 10),

@@ -15,8 +15,63 @@ let transporterCreatedAt = 0;
 
 const HOST_PIN_TTL_MS = 5 * 60 * 1000;
 
+/** Resend (HTTPS) when configured, otherwise SMTP. */
+export function emailProvider(): 'resend' | 'smtp' | 'none' {
+  if (config.resend.apiKey && config.resend.from) return 'resend';
+  if (config.smtp.host && config.smtp.user && config.smtp.password) return 'smtp';
+  return 'none';
+}
+
 export function isEmailConfigured(): boolean {
-  return Boolean(config.smtp.host && config.smtp.user && config.smtp.password);
+  return emailProvider() !== 'none';
+}
+
+/** Human-readable provider summary for the boot log. Never includes secrets. */
+export function emailProviderSummary(): string {
+  switch (emailProvider()) {
+    case 'resend':
+      return `Resend HTTPS API, from ${config.resend.from}`;
+    case 'smtp':
+      return `SMTP ${config.smtp.host}:${config.smtp.port} secure=${config.smtp.secure} as ${config.smtp.user}`;
+    default:
+      return 'not configured';
+  }
+}
+
+/**
+ * Sends via Resend's REST API over HTTPS (port 443), which is unaffected by
+ * the SMTP egress blocks imposed by Railway's Free/Trial/Hobby plans.
+ * Uses global fetch — no extra dependency.
+ */
+async function sendViaResend({ to, subject, html, text }: SendEmailInput): Promise<void> {
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${config.resend.apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: `${config.smtp.fromName} <${config.resend.from}>`,
+      to: [to],
+      subject,
+      html,
+      text,
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+
+  if (!res.ok) {
+    // Resend returns { message, name } on error — surface it, it is precise.
+    const body = await res.text().catch(() => '');
+    let detail = body.slice(0, 200);
+    try {
+      const parsed = JSON.parse(body) as { message?: string; name?: string };
+      if (parsed.message) detail = `${parsed.name ? parsed.name + ': ' : ''}${parsed.message}`;
+    } catch {
+      /* keep raw body */
+    }
+    throw new Error(`Resend ${res.status}: ${detail}`);
+  }
 }
 
 /**
@@ -95,6 +150,7 @@ export function safeErrorMessage(error: unknown): string {
   let msg = raw;
   if (config.smtp.password) msg = msg.split(config.smtp.password).join('***');
   if (config.smtp.user) msg = msg.split(config.smtp.user).join('***');
+  if (config.resend.apiKey) msg = msg.split(config.resend.apiKey).join('***');
   return msg.slice(0, 500);
 }
 
@@ -105,9 +161,14 @@ export interface SendEmailInput {
   text: string;
 }
 
-export async function sendEmail({ to, subject, html, text }: SendEmailInput): Promise<void> {
-  if (!isEmailConfigured()) throw new Error('SMTP is not configured');
+export async function sendEmail(input: SendEmailInput): Promise<void> {
+  const provider = emailProvider();
+  if (provider === 'none') throw new Error('Email is not configured (set RESEND_API_KEY + EMAIL_FROM, or SMTP_*)');
+  if (provider === 'resend') return sendViaResend(input);
+  return sendViaSmtp(input);
+}
 
+async function sendViaSmtp({ to, subject, html, text }: SendEmailInput): Promise<void> {
   const message = {
     from: `"${config.smtp.fromName}" <${config.smtp.user}>`,
     to,
