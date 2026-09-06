@@ -34,6 +34,25 @@ export const config = {
     route: optional('FAST2SMS_ROUTE', 'q'),
   },
 
+  // Transactional email (Gmail SMTP + App Password). Server-side only —
+  // these values must never reach the frontend bundle.
+  smtp: {
+    host: optional('SMTP_HOST', ''),
+    port: parseInt(optional('SMTP_PORT', '465'), 10),
+    secure: optional('SMTP_SECURE', 'true') === 'true',
+    user: optional('SMTP_USER', ''),
+    password: optional('SMTP_PASSWORD', ''),
+    fromName: optional('SMTP_FROM_NAME', 'Sam Haircut Salon'),
+    // LOCAL DEVELOPMENT ONLY. TLS-inspecting antivirus (e.g. Avast Mail Shield)
+    // re-signs the SMTP connection with a root Node does not trust, which makes
+    // certificate verification fail on the developer's machine. This flag skips
+    // that check and is force-disabled when NODE_ENV=production, so it can never
+    // weaken a deployed environment. Prefer disabling the AV's mail scanning.
+    allowInsecureTls:
+      optional('NODE_ENV', 'development') !== 'production' &&
+      optional('SMTP_ALLOW_INSECURE_TLS', 'false') === 'true',
+  },
+
   razorpay: {
     keyId: optional('RAZORPAY_KEY_ID', ''),
     keySecret: optional('RAZORPAY_KEY_SECRET', ''),

@@ -8,8 +8,7 @@ import { validate } from '../middleware/validate';
 import { asyncHandler } from '../utils/asyncHandler';
 import { badRequest, forbidden, notFound, serverError } from '../utils/errors';
 import { config } from '../config';
-import { sendConfirmationSms } from '../services/sms';
-import dayjs from 'dayjs';
+import { notifyBookingConfirmed } from '../services/notification.service';
 
 const router = Router();
 
@@ -110,25 +109,11 @@ router.post(
       .select('*, profiles:user_id(phone,name), services:service_id(name)')
       .single();
 
-    // Fire-and-forget confirmation SMS
-    if (booking?.profiles?.phone) {
-      sendConfirmationSms(booking.profiles.phone, {
-        name: booking.profiles.name ?? 'Customer',
-        service: booking.services?.name ?? 'Service',
-        time: dayjs(booking.slot_start).format('DD MMM, h:mm A'),
-      })
-        .then(() =>
-          supabase.from('notification_log').upsert(
-            { booking_id: booking.id, type: 'confirmation', status: 'sent' },
-            { onConflict: 'booking_id,type' }
-          )
-        )
-        .catch((e) =>
-          supabase.from('notification_log').upsert(
-            { booking_id: booking.id, type: 'confirmation', status: 'failed', detail: String(e) },
-            { onConflict: 'booking_id,type' }
-          )
-        );
+    // Booking is confirmed and paid — fire the in-app + email notification.
+    // Fire-and-forget: notifyBookingConfirmed never throws, so a mail failure
+    // cannot turn a successful payment into an error response.
+    if (booking?.id) {
+      void notifyBookingConfirmed(booking.id);
     }
 
     return res.json({ message: 'Payment verified', booking });
@@ -173,6 +158,9 @@ webhookRouter.post(
             .from('bookings')
             .update({ status: 'confirmed', payment_method: 'online', payment_status: 'paid' })
             .eq('id', payment.booking_id);
+          // Webhook can confirm independently of /verify; the unique indexes
+          // make a second call a no-op rather than a duplicate email.
+          void notifyBookingConfirmed(payment.booking_id);
         }
       }
     } else if (event === 'payment.failed') {

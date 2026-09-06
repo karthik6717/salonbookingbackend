@@ -7,6 +7,7 @@ import { validate } from '../middleware/validate';
 import { asyncHandler } from '../utils/asyncHandler';
 import { badRequest, conflict, forbidden, notFound } from '../utils/errors';
 import { config } from '../config';
+import { notifyBookingConfirmed } from '../services/notification.service';
 
 const router = Router();
 router.use(requireAuth);
@@ -120,6 +121,14 @@ router.post(
       booking.status = updated.status;
       booking.payment_method = updated.payment_method;
       booking.payment_status = updated.payment_status;
+    }
+
+    // Booking is saved. Notify only once it is actually confirmed (cash /
+    // pay-after-service / free); the online path notifies after payment
+    // verification instead. Fire-and-forget: notifyBookingConfirmed never
+    // throws, so a mail failure cannot affect this response.
+    if (booking.status === 'confirmed') {
+      void notifyBookingConfirmed(booking.id);
     }
 
     return res.status(201).json({
