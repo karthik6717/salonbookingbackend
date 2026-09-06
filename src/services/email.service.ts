@@ -10,28 +10,83 @@ import { config } from '../config';
  */
 
 let transporter: Transporter | null = null;
+let transporterHost: string | null = null;
+let transporterCreatedAt = 0;
+
+const HOST_PIN_TTL_MS = 5 * 60 * 1000;
 
 export function isEmailConfigured(): boolean {
   return Boolean(config.smtp.host && config.smtp.user && config.smtp.password);
 }
 
-function getTransporter(): Transporter {
-  if (!transporter) {
-    if (config.smtp.allowInsecureTls) {
-      // eslint-disable-next-line no-console
-      console.warn(
-        '[email] SMTP_ALLOW_INSECURE_TLS is on — TLS certificate verification is DISABLED. Development only.'
-      );
-    }
-    transporter = nodemailer.createTransport({
-      host: config.smtp.host,
-      port: config.smtp.port,
-      secure: config.smtp.secure,
-      auth: { user: config.smtp.user, pass: config.smtp.password },
-      ...(config.smtp.allowInsecureTls ? { tls: { rejectUnauthorized: false } } : {}),
-    });
+/**
+ * Resolves the SMTP host to an IPv4 address.
+ *
+ * Nodemailer resolves both A and AAAA records and then picks one at RANDOM.
+ * On hosts that have an IPv6 interface but no IPv6 route (Render and most
+ * container platforms), the IPv6 picks fail with ENETUNREACH — so roughly half
+ * of all sends failed intermittently in production while local worked fine.
+ *
+ * Connecting to a literal IP makes nodemailer skip its own resolution, so we
+ * pass `servername` to keep SNI and certificate validation against the real
+ * hostname. Returns null on failure, in which case we fall back to the hostname.
+ */
+async function resolveIpv4(host: string): Promise<string | null> {
+  try {
+    const { promises: dns } = await import('node:dns');
+    // dns.lookup (not resolve4) — it honours the OS resolver, so it works both
+    // in containers and on machines whose configured nameserver is a local stub
+    // that rejects direct queries.
+    const { address } = await dns.lookup(host, { family: 4 });
+    return address ?? null;
+  } catch {
+    return null;
   }
+}
+
+/** Drops the cached transport so the next send re-resolves the host. */
+function resetTransporter(): void {
+  transporter = null;
+  transporterHost = null;
+}
+
+async function getTransporter(): Promise<Transporter> {
+  const expired = Date.now() - transporterCreatedAt > HOST_PIN_TTL_MS;
+  if (transporter && !expired) return transporter;
+  if (expired) resetTransporter();
+
+  const ipv4 = await resolveIpv4(config.smtp.host);
+  transporterHost = ipv4 ?? config.smtp.host;
+  transporterCreatedAt = Date.now();
+
+  if (config.smtp.allowInsecureTls) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      '[email] SMTP_ALLOW_INSECURE_TLS is on — TLS certificate verification is DISABLED. Development only.'
+    );
+  }
+
+  transporter = nodemailer.createTransport({
+    host: transporterHost,
+    port: config.smtp.port,
+    secure: config.smtp.secure,
+    // Keep SNI + certificate validation pinned to the real hostname even when
+    // `host` above is a literal IPv4 address.
+    name: config.smtp.host,
+    auth: { user: config.smtp.user, pass: config.smtp.password },
+    tls: {
+      servername: config.smtp.host,
+      ...(config.smtp.allowInsecureTls ? { rejectUnauthorized: false } : {}),
+    },
+  });
+
   return transporter;
+}
+
+/** Network-level failures worth retrying once against a freshly resolved host. */
+function isTransientNetworkError(error: unknown): boolean {
+  const code = (error as { code?: string })?.code ?? '';
+  return ['ENETUNREACH', 'ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ECONNRESET', 'EPIPE'].includes(code);
 }
 
 /** Strips anything credential-shaped before an error reaches a log or the DB. */
@@ -52,13 +107,25 @@ export interface SendEmailInput {
 
 export async function sendEmail({ to, subject, html, text }: SendEmailInput): Promise<void> {
   if (!isEmailConfigured()) throw new Error('SMTP is not configured');
-  await getTransporter().sendMail({
+
+  const message = {
     from: `"${config.smtp.fromName}" <${config.smtp.user}>`,
     to,
     subject,
     text,
     html,
-  });
+  };
+
+  try {
+    const t = await getTransporter();
+    await t.sendMail(message);
+  } catch (error) {
+    // A pinned address can go stale or be unroutable — re-resolve once.
+    if (!isTransientNetworkError(error)) throw error;
+    resetTransporter();
+    const t = await getTransporter();
+    await t.sendMail(message);
+  }
 }
 
 // ---------------------------------------------------------------------------

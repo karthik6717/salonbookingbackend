@@ -1,21 +1,44 @@
 import 'dotenv/config';
 
+/**
+ * Reads an env var, tolerating the two mistakes hosting dashboards invite:
+ *
+ *   1. Pasting the whole .env line into the VALUE field, so SMTP_HOST ends up
+ *      as "SMTP_HOST=smtp.gmail.com". This produced a real production outage —
+ *      DNS tried to resolve the literal string "SMTP_HOST=smtp.gmail.com".
+ *   2. Wrapping the value in quotes, or leaving stray whitespace.
+ *
+ * Internal spaces are preserved (Gmail App Passwords contain them).
+ */
+function readEnv(name: string): string | undefined {
+  const raw = process.env[name];
+  if (raw === undefined) return undefined;
+
+  let v = raw.trim();
+  if (v.startsWith(`${name}=`)) v = v.slice(name.length + 1).trimStart();
+  if (v.length >= 2 && ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'")))) {
+    v = v.slice(1, -1);
+  }
+  return v;
+}
+
 function required(name: string): string {
-  const v = process.env[name];
+  const v = readEnv(name);
   if (!v) throw new Error(`Missing env var: ${name}`);
   return v;
 }
-//comment added
+
 function requiredAny(...names: string[]): string {
   for (const name of names) {
-    const v = process.env[name];
+    const v = readEnv(name);
     if (v) return v;
   }
   throw new Error(`Missing env var: ${names.join(' or ')}`);
 }
 
 function optional(name: string, fallback: string): string {
-  return process.env[name] ?? fallback;
+  const v = readEnv(name);
+  return v === undefined || v === '' ? fallback : v;
 }
 
 export const config = {
